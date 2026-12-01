@@ -48,16 +48,32 @@ function MapPositionTracker({ onMove }) {
     return null;
 }
 
-function MapZoomDebug() {
-    useMapEvents({
-        zoomstart(e) {
-            console.log('ZOOM START:', e.target.getZoom());
-        },
+function getObstacleDisplayRadius(diameterFt, latitude, zoom) {
+    const minimumRadius = 5;
 
+    if (!Number.isFinite(Number(diameterFt)) || Number(diameterFt) <= 0) {
+        return minimumRadius;
+    }
+
+    const radiusMeters = (Number(diameterFt) / 2) * 0.3048;
+
+    const metersPerPixel =
+        (156543.03392 * Math.cos(latitude * Math.PI / 180)) /
+        Math.pow(2, zoom);
+
+    return Math.max(minimumRadius, radiusMeters / metersPerPixel);
+}
+
+function MapZoomTracker({ onZoom }) {
+    const map = useMapEvents({
         zoomend(e) {
-            console.log('ZOOM END:', e.target.getZoom());
+            onZoom(e.target.getZoom());
         },
     });
+
+    useEffect(() => {
+        onZoom(map.getZoom());
+    }, [map, onZoom]);
 
     return null;
 }
@@ -512,12 +528,14 @@ export default function MapView({
     const [obstacleName, setObstacleName] = useState('');
     const [obstacleType, setObstacleType] = useState('');
     const [obstacleMaximumHeightAglFt, setObstacleMaximumHeightAglFt] = useState(0);
+    const [obstacleDiameterFt, setObstacleDiameterFt] = useState(1);
     const [obstacleDescription, setObstacleDescription] = useState('');
     const [geocodeCity, setGeocodeCity] = useState('');
     const [geocodeState, setGeocodeState] = useState('');
     const [geocodeZip, setGeocodeZip] = useState('');
     const [geocodePosition, setGeocodePosition] = useState(null);
     const [geocodeSearching, setGeocodeSearching] = useState(false);
+    const [currentZoom, setCurrentZoom] = useState(DEFAULT_MAP_ZOOM);
 
     const pointLabel =
         mapMode === 'create_site'
@@ -1356,7 +1374,16 @@ export default function MapView({
     }
 
     const obstaclePayload =
-        obstacleJson && obstacleName.trim() && obstacleType
+        obstacleJson &&
+            obstacleName.trim() &&
+            obstacleType &&
+            (
+                obstacleGeometryType !== 'Point' ||
+                (
+                    Number.isInteger(obstacleDiameterFt) &&
+                    obstacleDiameterFt >= 1
+                )
+            )
             ? {
                 obstacle_name: obstacleName,
                 obstacle_type: obstacleType,
@@ -1364,16 +1391,30 @@ export default function MapView({
                 description: obstacleDescription,
                 created_by: 'dronenav',
                 geometry: obstacleJson,
+                ...(obstacleGeometryType === 'Point'
+                    ? { diameter_ft: obstacleDiameterFt }
+                    : {}),
             }
             : null;
 
     const obstacleUpdatePayload =
-        selectedObject && selectedObject.type === 'obstacle' &&
-            obstacleName.trim()
+        selectedObject &&
+            selectedObject.type === 'obstacle' &&
+            obstacleName.trim() &&
+            (
+                selectedObject.data.geometry?.type !== 'Point' ||
+                (
+                    Number.isInteger(obstacleDiameterFt) &&
+                    obstacleDiameterFt >= 1
+                )
+            )
             ? {
                 obstacle_name: obstacleName,
                 maximum_height_agl_ft: obstacleMaximumHeightAglFt,
                 description: obstacleDescription,
+                ...(selectedObject.data.geometry?.type === 'Point'
+                    ? { diameter_ft: obstacleDiameterFt }
+                    : {}),
             }
             : null;
 
@@ -1561,6 +1602,7 @@ export default function MapView({
             setObstacleName('');
             setObstacleType('');
             setObstacleMaximumHeightAglFt(0);
+            setObstacleDiameterFt(1);
             setObstacleDescription('');
             setObstacleGeometryType('Point');
         } catch (error) {
@@ -1855,7 +1897,7 @@ export default function MapView({
         }
 
         if (!obstacleUpdatePayload) {
-            alert('Enter an obstacle name.');
+            alert('Enter an obstacle name and a valid diameter if applicable.');
             return;
         }
 
@@ -1896,6 +1938,7 @@ export default function MapView({
 
             setObstacleName('');
             setObstacleMaximumHeightAglFt(0);
+            setObstacleDiameterFt(1);
             setObstacleDescription('');
             setSelectedObject(null);
         } catch (error) {
@@ -2996,6 +3039,21 @@ export default function MapView({
                                             <option value="Polygon">Polygon</option>
                                         </select>
                                     </label>
+                                    <br />
+                                    {obstacleGeometryType === 'Point' && (
+                                        <label>
+                                            Diameter (ft):{' '}
+                                            <input
+                                                type="number"
+                                                min="1"
+                                                step="1"
+                                                value={obstacleDiameterFt}
+                                                onChange={(e) =>
+                                                    setObstacleDiameterFt(Number(e.target.value))
+                                                }
+                                            />
+                                        </label>
+                                    )}
                                     <button
                                         onClick={saveObstacle}
                                         disabled={!obstaclePayload}
@@ -3186,6 +3244,19 @@ export default function MapView({
                                                 setObstacleMaximumHeightAglFt(Number(e.target.value))
                                             }
                                         />
+
+                                        {selectedObject.data.geometry?.type === 'Point' && (
+                                            <input
+                                                type="number"
+                                                min="1"
+                                                step="1"
+                                                placeholder="Diameter (ft)"
+                                                value={obstacleDiameterFt}
+                                                onChange={(e) =>
+                                                    setObstacleDiameterFt(Number(e.target.value))
+                                                }
+                                            />
+                                        )}
 
                                         <textarea
                                             placeholder="Description"
@@ -3682,7 +3753,7 @@ export default function MapView({
                     <MapClickHandler onMapClick={handleMapClick} />
                     <MapPositionTracker onMove={setCurrentCenter} />
                     <MapGeocodePosition position={geocodePosition} />
-                    <MapZoomDebug />
+                    <MapZoomTracker onZoom={setCurrentZoom} />
                     <MapMouseTracker onMove={setMousePosition} />
 
                     {points.map((point, index) => (
@@ -3989,7 +4060,11 @@ export default function MapView({
                                         obstacle.geometry.coordinates[1],
                                         obstacle.geometry.coordinates[0],
                                     ]}
-                                    radius={6}
+                                    radius={getObstacleDisplayRadius(
+                                        obstacle.diameter_ft,
+                                        obstacle.geometry.coordinates[1],
+                                        currentZoom
+                                    )}
                                     pathOptions={{
                                         color: deEmphasizedMapContextObstacle ? 'gray' : 'goldenrod',
                                         fillColor: deEmphasizedMapContextObstacle ? 'gray' : 'yellow',
@@ -4016,6 +4091,9 @@ export default function MapView({
                                                 setObstacleMaximumHeightAglFt(
                                                     obstacle.maximum_height_agl_ft ?? 0
                                                 );
+                                                setObstacleDiameterFt(
+                                                    obstacle.diameter_ft ?? 1
+                                                );
                                                 setObstacleDescription(obstacle.description || '');
                                             }
                                         },
@@ -4036,6 +4114,12 @@ export default function MapView({
                                         )}
                                         Height: {obstacle.maximum_height_agl_ft} ft AGL
                                         <br />
+                                        {obstacle.diameter_ft != null && (
+                                            <>
+                                                Diameter: {obstacle.diameter_ft} ft
+                                                <br />
+                                            </>
+                                        )}
                                         Status: {obstacle.operational_status}
                                         <br />
                                         Survey: {obstacle.survey_status}
