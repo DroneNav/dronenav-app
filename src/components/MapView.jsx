@@ -901,22 +901,23 @@ export default function MapView({
         }
     }
 
-    async function loadOverlayPackage(packageSiteId) {
-        if (!packageSiteId) {
-            alert('Missing site id for overlay package.');
+    async function loadSiteOverlays(siteId, scope) {
+        if (!siteId) {
+            alert('Missing site id for Site ' + scope + '.');
             return;
         }
 
         try {
             const response = await fetch(
-                `${API_BASE_URL}/sites/${packageSiteId}/package`, { credentials: 'same-origin' }
+                `${API_BASE_URL}/sites/${siteId}/${scope}`,
+                { credentials: 'same-origin' }
             );
 
             const result = await response.json();
 
             if (!response.ok) {
-                console.error('Load overlay package error:', JSON.stringify(result, null, 2));
-                alert('Failed to load overlay package.');
+                console.error(`Load site ${scope} error:`, JSON.stringify(result, null, 2));
+                alert(`Failed to load site ${scope}.`);
                 return;
             }
 
@@ -928,83 +929,49 @@ export default function MapView({
             setSavedRoutes(result.routes || []);
             setSavedObstacles(result.obstacles || []);
 
-            console.log('Loaded overlay package:', result);
+            console.log(`Loaded site ${scope}:`, result);
         } catch (error) {
-            console.error('Load overlay package failed:', error);
-            alert('Load overlay package failed. Check browser console.');
+            console.error(`Load site ${scope} failed:`, error);
+            alert(`Load site ${scope} failed. Check browser console.`);
         }
     }
 
-    async function loadSurveyOverlayPackage(selectedOverlayUuid) {
-        if (!selectedOverlayUuid) {
-            alert('Missing overlay uuid for survey readonly mode.');
-            return;
-        }
-
+    async function loadRouteContext(routeId) {
         try {
             const response = await fetch(
-                `${API_BASE_URL}/governance/overlays/${selectedOverlayUuid}/package`,
+                `${API_BASE_URL}/routes/${routeId}/context`,
                 { credentials: 'same-origin' });
 
             const result = await response.json();
 
             if (!response.ok) {
-                console.error('Load survey overlay package error:', JSON.stringify(result, null, 2));
-                alert('Failed to load survey overlay package.');
+                console.error('Load route context error:', JSON.stringify(result, null, 2));
+                alert('Failed to load route context.');
                 return;
             }
 
-            const sites = result.site ? [result.site] : [];
-            setSavedSites(sites);
-            await loadDropTargets(sites);
-            setSavedZones(result.zones || []);
-            setSavedDroneports(result.droneports || []);
-            setSavedRoutes(result.routes || []);
-            setSavedObstacles(result.obstacles || []);
-
-            console.log('Loaded survey overlay package:', result);
-        } catch (error) {
-            console.error('Load survey overlay package failed:', error);
-            alert('Load survey overlay package failed. Check browser console.');
-        }
-    }
-
-    async function loadRouteContextPackage(routeId) {
-        try {
-            const response = await fetch(
-                `${API_BASE_URL}/routes/${routeId}/context-package`,
-                { credentials: 'same-origin' });
-
-            const result = await response.json();
-
-            if (!response.ok) {
-                console.error('Load route context package error:', JSON.stringify(result, null, 2));
-                alert('Failed to load route context package.');
-                return;
-            }
-
-            const packages = result.packages || [];
+            const contexts = result.contexts || [];
 
             const routeMap = new Map();
 
-            packages
-                .flatMap((pkg) => pkg.routes || [])
+            contexts
+                .flatMap((context) => context.routes || [])
                 .forEach((route) => {
                     routeMap.set(route.route_id, route);
                 });
 
-            const sites = packages.map((pkg) => pkg.site).filter(Boolean);
+            const sites = contexts.map((context) => context.site).filter(Boolean);
             setSavedSites(sites);
             await loadDropTargets(sites);
-            setSavedZones(packages.flatMap((pkg) => pkg.zones || []));
-            setSavedDroneports(packages.flatMap((pkg) => pkg.droneports || []));
+            setSavedZones(contexts.flatMap((context) => context.zones || []));
+            setSavedDroneports(contexts.flatMap((context) => context.droneports || []));
             setSavedRoutes(Array.from(routeMap.values()));
-            setSavedObstacles(packages.flatMap((pkg) => pkg.obstacles || []));
+            setSavedObstacles(contexts.flatMap((context) => context.obstacles || []));
 
-            console.log('Loaded route context package:', result);
+            console.log('Loaded route context:', result);
         } catch (error) {
-            console.error('Load route context package failed:', error);
-            alert('Load route context package failed. Check browser console.');
+            console.error('Load route context failed:', error);
+            alert('Load route context failed. Check browser console.');
         }
     }
 
@@ -1222,17 +1189,17 @@ export default function MapView({
             overlayType === 'route' &&
             overlayUuid
         ) {
-            loadRouteContextPackage(overlayUuid);
+            loadRouteContext(overlayUuid);
             return;
         }
 
         if (mode === 'site_summary_readonly' && siteId) {
-            loadOverlayPackage(siteId);
+            loadSiteOverlays(siteId, 'package');
             return;
         }
 
         if (isReadOnly && siteId) {
-            loadOverlayPackage(siteId);
+            loadSiteOverlays(siteId, 'context');
         }
     }, [
         isMapContextMode,
@@ -2134,30 +2101,6 @@ export default function MapView({
         }
     }
 
-    function getSelectedOverlayId() {
-        if (!selectedObject) {
-            return null;
-        }
-
-        if (selectedObject.type === 'site') {
-            return selectedObject.data.site_id;
-        }
-
-        if (selectedObject.type === 'zone') {
-            return selectedObject.data.zone_id;
-        }
-
-        if (selectedObject.type === 'droneport') {
-            return selectedObject.data.droneport_id;
-        }
-
-        if (selectedObject.type === 'route') {
-            return selectedObject.data.route_id;
-        }
-
-        return null;
-    }
-
     function isSelectedSurveyOverlay(type, data) {
         if (!isSurveyReadOnly || !overlayUuid) {
             return false;
@@ -2227,273 +2170,6 @@ export default function MapView({
         }
 
         return `Intermediate Segment ${index}`;
-    }
-
-    async function surveySelectedObject() {
-        if (!selectedObject) {
-            alert('Select an object first.');
-            return;
-        }
-
-        const overlayId = getSelectedOverlayId();
-        const surveyedBy = 'dronenav';
-
-        try {
-            const response = await fetch(
-                `${API_BASE_URL}/governance/overlays/${selectedObject.type}s/${overlayId}/survey`,
-                {
-                    credentials: 'same-origin',
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({ surveyed_by: 'dronenav' }),
-                }
-            );
-
-            const result = await response.json();
-
-            if (!response.ok) {
-                console.error('Survey error:', result);
-                alert('Survey action failed. Check browser console.');
-                return;
-            }
-
-            alert('Survey status updated.');
-
-            setSelectedObject(null);
-
-            if (selectedObject.type === 'site') await loadSites();
-            if (selectedObject.type === 'zone') await loadZones();
-            if (selectedObject.type === 'droneport') await loadDroneports();
-            if (selectedObject.type === 'route') await loadRoutes();
-        } catch (error) {
-            console.error('Survey action failed:', error);
-            alert('Survey action failed. Check browser console.');
-        }
-    }
-
-    async function expireSurveySelectedObject() {
-        if (!selectedObject) {
-            alert('Select an object first.');
-            return;
-        }
-
-        const overlayId = getSelectedOverlayId();
-
-        try {
-            const response = await fetch(
-                `${API_BASE_URL}/governance/overlays/${selectedObject.type}s/${overlayId}/expire-survey`,
-                {
-                    credentials: 'same-origin',
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({}),
-                }
-            );
-
-            const result = await response.json();
-
-            if (!response.ok) {
-                console.error('Expire survey error:', result);
-                alert('Expire survey failed. Check browser console.');
-                return;
-            }
-
-            alert('Survey expired.');
-
-            setSelectedObject(null);
-
-            if (selectedObject.type === 'site') await loadSites();
-            if (selectedObject.type === 'zone') await loadZones();
-            if (selectedObject.type === 'droneport') await loadDroneports();
-            if (selectedObject.type === 'route') await loadRoutes();
-        } catch (error) {
-            console.error('Expire survey failed:', error);
-            alert('Expire survey failed. Check browser console.');
-        }
-    }
-
-    async function surveySelectedSitePackage() {
-        if (!selectedObject || selectedObject.type !== 'site') {
-            alert('Select a site first.');
-            return;
-        }
-
-        const siteId = selectedObject.data.site_id;
-        const surveyedBy = 'dronenav';
-
-        try {
-            const response = await fetch(
-                `${API_BASE_URL}/governance/overlays/${siteId}/survey-package`,
-                {
-                    credentials: 'same-origin',
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({
-                        surveyed_by: surveyedBy,
-                    }),
-                }
-            );
-
-            const result = await response.json();
-
-            if (!response.ok) {
-                console.error('Survey package error:', JSON.stringify(result, null, 2));
-                alert('Survey package failed. Check browser console.');
-                return;
-            }
-
-            alert('Site package surveyed.');
-
-            setSelectedObject(null);
-
-            await loadSites();
-            await loadZones();
-            await loadDroneports();
-            await loadRoutes();
-        } catch (error) {
-            console.error('Survey package failed:', error);
-            alert('Survey package failed. Check browser console.');
-        }
-    }
-
-    async function expireSelectedSitePackage() {
-        if (!selectedObject || selectedObject.type !== 'site') {
-            alert('Select a site first.');
-            return;
-        }
-
-        const siteId = selectedObject.data.site_id;
-
-        try {
-            const response = await fetch(
-                `${API_BASE_URL}/governance/overlays/${siteId}/expire-survey-package`,
-                {
-                    credentials: 'same-origin',
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({}),
-                }
-            );
-
-            const result = await response.json();
-
-            if (!response.ok) {
-                console.error('Expire package error:', JSON.stringify(result, null, 2));
-                alert('Expire package failed. Check browser console.');
-                return;
-            }
-
-            alert('Site package expired.');
-
-            setSelectedObject(null);
-
-            await loadSites();
-            await loadZones();
-            await loadDroneports();
-            await loadRoutes();
-        } catch (error) {
-            console.error('Expire package failed:', error);
-            alert('Expire package failed. Check browser console.');
-        }
-    }
-
-    async function deactivateSelectedObject() {
-        if (!selectedObject) {
-            alert('Select an object first.');
-            return;
-        }
-
-        if (selectedObject.type === 'site') {
-            alert('Use Deactivate Site Package for Sites.');
-            return;
-        }
-
-        const overlayId = getSelectedOverlayId();
-        const overlayType = selectedObject.type;
-
-        try {
-            const response = await fetch(
-                `${API_BASE_URL}/governance/overlays/${overlayType}s/${overlayId}/deactivate`,
-                {
-                    credentials: 'same-origin',
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({}),
-                }
-            );
-
-            const result = await response.json();
-
-            if (!response.ok) {
-                console.error('Deactivate error:', JSON.stringify(result, null, 2));
-                alert('Deactivate failed. Check browser console.');
-                return;
-            }
-
-            alert('Overlay deactivated.');
-
-            setSelectedObject(null);
-
-            if (selectedObject.type === 'zone') await loadZones();
-            if (selectedObject.type === 'droneport') await loadDroneports();
-            if (selectedObject.type === 'route') await loadRoutes();
-        } catch (error) {
-            console.error('Deactivate failed:', error);
-            alert('Deactivate failed. Check browser console.');
-        }
-    }
-
-    async function deactivateSelectedSitePackage() {
-        if (!selectedObject || selectedObject.type !== 'site') {
-            alert('Select a site first.');
-            return;
-        }
-
-        const siteId = selectedObject.data.site_id;
-
-        try {
-            const response = await fetch(
-                `${API_BASE_URL}/governance/overlays/sites/${siteId}/deactivate-package`,
-                {
-                    credentials: 'same-origin',
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({}),
-                }
-            );
-
-            const result = await response.json();
-
-            if (!response.ok) {
-                console.error('Deactivate package error:', JSON.stringify(result, null, 2));
-                alert('Deactivate package failed. Check browser console.');
-                return;
-            }
-
-            alert('Site package deactivated.');
-
-            setSelectedObject(null);
-
-            await loadSites();
-            await loadZones();
-            await loadDroneports();
-            await loadRoutes();
-        } catch (error) {
-            console.error('Deactivate package failed:', error);
-            alert('Deactivate package failed. Check browser console.');
-        }
     }
 
     function getLandingSpaceEditorPosition(landingSpace = selectedObject?.data) {
@@ -3640,55 +3316,6 @@ export default function MapView({
                                 </button>
                             )}
 
-                            {mapMode === 'update' && selectedObject.type !== 'site' && (
-                                <>
-                                    <button
-                                        onClick={surveySelectedObject}
-                                        style={{ marginLeft: '10px', marginBottom: '10px' }}
-                                    >
-                                        Mark Surveyed
-                                    </button>
-
-                                    <button
-                                        onClick={expireSurveySelectedObject}
-                                        style={{ marginLeft: '10px', marginBottom: '10px' }}
-                                    >
-                                        Expire Survey
-                                    </button>
-
-                                    <button
-                                        onClick={deactivateSelectedObject}
-                                        style={{ marginLeft: '10px', marginBottom: '10px' }}
-                                    >
-                                        Deactivate Overlay
-                                    </button>
-                                </>
-                            )}
-
-                            {mapMode === 'update' && selectedObject.type === 'site' && (
-                                <>
-                                    <button
-                                        onClick={surveySelectedSitePackage}
-                                        style={{ marginLeft: '10px', marginBottom: '10px' }}
-                                    >
-                                        Mark Site Package Surveyed
-                                    </button>
-
-                                    <button
-                                        onClick={expireSelectedSitePackage}
-                                        style={{ marginLeft: '10px', marginBottom: '10px' }}
-                                    >
-                                        Expire Site Package Survey
-                                    </button>
-
-                                    <button
-                                        onClick={deactivateSelectedSitePackage}
-                                        style={{ marginLeft: '10px', marginBottom: '10px' }}
-                                    >
-                                        Deactivate Site Package
-                                    </button>
-                                </>
-                            )}
 
                             <pre>{JSON.stringify(selectedObject, null, 2)}</pre>
                         </div>
